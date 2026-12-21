@@ -207,6 +207,12 @@ check(
 
 const initiated = await call("POST", "/api/links/approvals", { targetRealm: "vx" }, A.token);
 const approval = initiated.json.approval ?? {};
+check(
+  "the deep link points at the website consent page, never at the worker host",
+  approval.deepLink ===
+    `https://vintoxbd.online/link/${approval.id}?signature=${encodeURIComponent(approval.signature)}`,
+  String(approval.deepLink),
+);
 const approved = await call(
   "POST",
   `/api/links/approvals/${approval.id}/approve`,
