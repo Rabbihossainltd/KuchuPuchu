@@ -3125,8 +3125,7 @@ async function linkOtpInternal(
   action: string,
   body: Record<string, unknown> | null,
 ): Promise<Response> {
-  const bad = (message: string) =>
-    json({ error: { code: "BAD_TARGET", message } }, 400);
+  const bad = (message: string) => json({ error: { code: "BAD_TARGET", message } }, 400);
   if (!body) return bad("Invalid request.");
   const db = env.DB;
   if (action === "lookup") {
@@ -3139,7 +3138,10 @@ async function linkOtpInternal(
       try {
         phone = normalizePhone(phoneIn);
       } catch {
-        return json({ error: { code: "NOT_FOUND", message: "No KuchuPuchu account matches that." } }, 404);
+        return json(
+          { error: { code: "NOT_FOUND", message: "No KuchuPuchu account matches that." } },
+          404,
+        );
       }
       target = await one<UserRow>(
         db,
@@ -3157,8 +3159,12 @@ async function linkOtpInternal(
       );
     }
     if (!target)
-      return json({ error: { code: "NOT_FOUND", message: "No KuchuPuchu account matches that." } }, 404);
-    const avatar = target.avatar_url && target.avatar_url.length <= 80_000 ? target.avatar_url : null;
+      return json(
+        { error: { code: "NOT_FOUND", message: "No KuchuPuchu account matches that." } },
+        404,
+      );
+    const avatar =
+      target.avatar_url && target.avatar_url.length <= 80_000 ? target.avatar_url : null;
     return json({
       user: {
         id: target.id,
@@ -3186,7 +3192,10 @@ async function linkOtpInternal(
       kpUserId,
     );
     if (!target)
-      return json({ error: { code: "NOT_FOUND", message: "No KuchuPuchu account matches that." } }, 404);
+      return json(
+        { error: { code: "NOT_FOUND", message: "No KuchuPuchu account matches that." } },
+        404,
+      );
     const origin = (body.origin ?? {}) as Record<string, unknown>;
     const cap = (value: unknown, n: number) =>
       typeof value === "string" ? value.slice(0, n) || null : null;
@@ -7745,7 +7754,10 @@ export default {
     if (linkOtpMatch && request.method === "POST") {
       const configured = String(env.KP_LINK_SERVICE_KEY ?? "").trim();
       if (!configured)
-        return json({ error: { code: "LINK_OTP_OFF", message: "Link codes are not configured." } }, 503);
+        return json(
+          { error: { code: "LINK_OTP_OFF", message: "Link codes are not configured." } },
+          503,
+        );
       const presented = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
       if (!presented || !constantTimeTextEqual(configured, presented))
         return json({ error: { code: "UNAUTHENTICATED", message: "Not authorized." } }, 401);
