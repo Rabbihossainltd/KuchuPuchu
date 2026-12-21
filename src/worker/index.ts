@@ -95,6 +95,8 @@ export type Env = {
    * authority asks the frozen KP edge to use its existing non-exportable FCM
    * secret for KP-origin device tokens; no message history is read or written. */
   FEDERATION_PUSH_KEY?: string;
+  /** Shared secret for /api/internal/link-otp/*: the website's core finds a KuchuPuchu account and has its 4-digit link code put into that account's chat here. Unset => 503. */
+  KP_LINK_SERVICE_KEY?: string;
   KP_PUSH_ORIGIN?: string;
   /** Optional self-hosted/purchased TURN for reliable calls on strict NATs.
    *  Comma-separated URLs, e.g. "turn:turn.example.com:3478,turns:turn.example.com:5349". */
@@ -3110,6 +3112,98 @@ async function sendLinkOtpMessage(
   } catch {
     /* the code row already exists; the website can mint a fresh one */
   }
+}
+
+/**
+ * The website's core (it has no access to the app's chats) asks this API, which
+ * holds them, to find a KuchuPuchu account and to put a link code into its chat.
+ * Both calls are server-to-server; the caller has already decided who may ask.
+ */
+async function linkOtpInternal(
+  env: Env,
+  ctx: ExecutionContext,
+  action: string,
+  body: Record<string, unknown> | null,
+): Promise<Response> {
+  const bad = (message: string) =>
+    json({ error: { code: "BAD_TARGET", message } }, 400);
+  if (!body) return bad("Invalid request.");
+  const db = env.DB;
+  if (action === "lookup") {
+    const phoneIn = typeof body.phone === "string" ? body.phone.trim() : "";
+    const nameIn = typeof body.username === "string" ? body.username.trim() : "";
+    if (!!phoneIn === !!nameIn) return bad("Give a phone number or a username.");
+    let target: UserRow | null = null;
+    if (phoneIn) {
+      let phone: string;
+      try {
+        phone = normalizePhone(phoneIn);
+      } catch {
+        return json({ error: { code: "NOT_FOUND", message: "No KuchuPuchu account matches that." } }, 404);
+      }
+      target = await one<UserRow>(
+        db,
+        "SELECT * FROM users WHERE phone_e164 = ? AND COALESCE(origin_realm, 'kp') = 'kp' AND COALESCE(auth_status, 'ACTIVE') = 'ACTIVE'",
+        phone,
+      );
+    } else {
+      const handle = nameIn.replace(/^@/, "").toLowerCase();
+      if (!/^[a-z0-9_]{3,30}$/.test(handle)) return bad("That username doesn't look right.");
+      // Handles are unique per realm, so only the KuchuPuchu one is asked for.
+      target = await one<UserRow>(
+        db,
+        "SELECT * FROM users WHERE username = ? AND COALESCE(origin_realm, 'kp') = 'kp' AND COALESCE(auth_status, 'ACTIVE') = 'ACTIVE'",
+        handle,
+      );
+    }
+    if (!target)
+      return json({ error: { code: "NOT_FOUND", message: "No KuchuPuchu account matches that." } }, 404);
+    const avatar = target.avatar_url && target.avatar_url.length <= 80_000 ? target.avatar_url : null;
+    return json({
+      user: {
+        id: target.id,
+        username: target.username,
+        displayName: target.display_name,
+        avatarUrl: avatar,
+      },
+    });
+  }
+  if (action === "deliver") {
+    const kpUserId = String(body.kpUserId ?? "");
+    const otpId = String(body.otpId ?? "");
+    const code = String(body.code ?? "");
+    const expiresAt = String(body.expiresAt ?? "");
+    if (
+      !/^[A-Za-z0-9_-]{1,128}$/.test(kpUserId) ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(otpId) ||
+      !/^\d{4}$/.test(code) ||
+      !Number.isFinite(Date.parse(expiresAt))
+    )
+      return bad("Invalid request.");
+    const target = await one<UserRow>(
+      db,
+      "SELECT * FROM users WHERE id = ? AND COALESCE(origin_realm, 'kp') = 'kp'",
+      kpUserId,
+    );
+    if (!target)
+      return json({ error: { code: "NOT_FOUND", message: "No KuchuPuchu account matches that." } }, 404);
+    const origin = (body.origin ?? {}) as Record<string, unknown>;
+    const cap = (value: unknown, n: number) =>
+      typeof value === "string" ? value.slice(0, n) || null : null;
+    await sendLinkOtpMessage(
+      env,
+      db,
+      ctx,
+      target.id,
+      String(body.vxName ?? "").slice(0, 60) || "A VintoxBd user",
+      code,
+      otpId,
+      expiresAt,
+      { device: cap(origin.device, 120), ip: cap(origin.ip, 64), place: cap(origin.place, 120) },
+    );
+    return json({ delivered: true });
+  }
+  return json({ error: { code: "NOT_FOUND", message: "Not found." } }, 404);
 }
 
 /** Canonical pair key: sorted ids, so a pair has exactly one representation. */
@@ -7644,6 +7738,19 @@ export default {
       }
       const accepted = await pushToUser(env, env.DB, userId, data, note, deviceTokens);
       return json({ accepted });
+    }
+    // Server-to-server, like the push relay above: the website's core finds a
+    // KuchuPuchu account and has a link code put into its chat.
+    const linkOtpMatch = /^\/api\/internal\/link-otp\/(lookup|deliver)$/.exec(requestUrl.pathname);
+    if (linkOtpMatch && request.method === "POST") {
+      const configured = String(env.KP_LINK_SERVICE_KEY ?? "").trim();
+      if (!configured)
+        return json({ error: { code: "LINK_OTP_OFF", message: "Link codes are not configured." } }, 503);
+      const presented = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+      if (!presented || !constantTimeTextEqual(configured, presented))
+        return json({ error: { code: "UNAUTHENTICATED", message: "Not authorized." } }, 401);
+      const payload = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      return linkOtpInternal(env, ctx, linkOtpMatch[1]!, payload);
     }
     const migrationReadOnly = String(env.MIGRATION_READ_ONLY ?? "").trim() === "1";
     if (migrationReadOnly && !["GET", "HEAD", "OPTIONS"].includes(request.method)) {
