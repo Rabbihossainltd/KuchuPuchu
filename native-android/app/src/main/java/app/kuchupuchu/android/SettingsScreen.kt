@@ -372,8 +372,7 @@ fun VintoxBdAccountScreen(nav: NavController) {
     // The signed consent URL for a request the app just started.
     fun consentUrl(request: JSONObject?): String {
         if (request == null) return ""
-        val preset = request.optString("deepLink")
-        if (preset.startsWith("http")) return preset
+        // Always the website: a server-supplied link on the worker's own host has no page.
         return "https://vintoxbd.online/link/" + Uri.encode(request.optString("id")) +
             "?signature=" + Uri.encode(request.optString("signature"))
     }

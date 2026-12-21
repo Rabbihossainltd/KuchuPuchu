@@ -10237,7 +10237,6 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
       uid,
       JSON.stringify({ approvalId, targetRealm: wanted }),
     );
-    const origin = env.SELF_ORIGIN || new URL(request.url).origin;
     return json({
       approval: {
         id: approvalId,
@@ -10247,7 +10246,8 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
         targetRealm: wanted,
         expiresAt,
         permissions: LINK_PERMISSIONS,
-        deepLink: `${origin}/link/${approvalId}?sig=${encodeURIComponent(signature)}`,
+        // The consent screen lives on the website; this worker has no /link page.
+        deepLink: `https://vintoxbd.online/link/${approvalId}?signature=${encodeURIComponent(signature)}`,
       },
     });
   }
